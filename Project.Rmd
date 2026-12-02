@@ -1,0 +1,1358 @@
+---
+title: Smoking and Weight Gain Project
+author: Oliver Tausenschön, Timothy Cassel, Marvin Ernst
+date: "`r format(Sys.time(), '%B %e, %Y')`"
+output: html_document
+#bibliography: bibliography.bib
+---
+
+```{r setup, cache=FALSE, echo=FALSE, results='hide', message=FALSE}
+library(knitr)
+opts_chunk$set(fig.align="center",
+               comment="",
+               collapse=TRUE)
+```
+
+**Machine Learning and Causal Inference. MSc in Data Science Methodology. Barcelona School of Economics.**
+
+Supervisor: Prof. Robert Castelo, PhD
+
+*Importing the relevant libraries:*
+```{r}
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(knitr)
+library(kableExtra)
+library(Hmisc)
+library(pcalg)
+library(RBGL)
+library(graph)
+library(sandwich)
+library(lmtest)
+```
+
+Clear the environment:
+```{r}
+rm(list=ls())
+```
+
+
+# *Abstract*
+
+Smoking is widely recognized for its detrimental health effects, yet concerns about post-cessation weight gain can deter individuals from quitting. In this study, we investigate the causal effect of smoking cessation on weight gain using longitudinal data from the National Health and Nutrition Examination Survey Follow-up Study (NHEFS). We address potential confounding by employing a suite of causal inference methods, including regression-based adjustment, propensity score stratification, matching, and inverse probability weighting, complemented by marginal structural models, and finally standardization. Our analysis reveals that, after adjusting for key confounders such as age, sex, race, education, baseline weight, and smoking behavior, quitting smoking is associated with an average weight gain of approximately 3.2–3.5 kg over an 11-year period. Although these findings are robust across different analytical approaches, residual confounding and the observational design remain as limitations. This study underscores the importance of developing comprehensive smoking cessation programs that incorporate weight management strategies, ultimately enhancing both the efficacy and sustainability of quitting efforts.
+
+
+# 1. Introduction 
+
+Smoking is a well-established risk factor for a range of serious health conditions, including cardiovascular disease, cancer, and respiratory illnesses. Despite widespread awareness of these risks, many smokers find it challenging to quit. One frequently cited concern is the potential for weight gain after smoking cessation—a factor that may deter some individuals from attempting to quit or maintaining abstinence. Understanding whether, and to what extent, quitting smoking causes weight gain is crucial for designing comprehensive public health interventions and counseling strategies that address both smoking cessation and weight management.
+
+In this study, we investigate the following research question:
+
+*What is the causal effect of smoking cessation on weight gain over time?*
+
+To answer this question, we utilize data from the National Health and Nutrition Examination Survey Follow-up Study (NHEFS), which provides longitudinal information on a wide range of health indicators. In particular, the dataset includes a binary variable indicating whether an individual quit smoking and an outcome variable capturing the weight difference between 1971 and 1982. Importantly, the observational nature of the data necessitates rigorous adjustment for confounders—such as age, sex, race, education, baseline health indicators, and smoking behavior characteristics—to mitigate bias in the estimated treatment effect.
+
+To address these challenges, our analysis employs a variety of causal inference methods. We begin with regression-based approaches that incrementally adjust for confounding variables. We then incorporate propensity score techniques—namely stratification, matching, and inverse probability weighting—to further balance the covariates between quitters and non-quitters. Finally, we leverage marginal structural models to estimate the causal effect under a framework that accounts for time-invariant confounding. Our methodological framework is guided by the principles outlined in Hernán and Robins’ *Causal Inference: What If*, ensuring that our analysis is both robust and transparent.
+
+By combining multiple analytic strategies, this study aims to provide robust and nuanced insights into the causal impact of smoking cessation on weight gain. These findings are expected to inform public health policy and clinical practice, helping to design integrated interventions that address both the benefits of quitting smoking and the management of post-cessation weight gain.
+
+# 2. Results
+
+[]: # (Results (the whole analysis of the data, intertwining explanations with code and display items -tables and/or figures)
+
+In this section, we present the outcomes of our analysis, beginning with an exploratory examination of the data to understand its characteristics and underlying patterns. We then outline our overall analytical strategy, clarifying the goal and reasoning behind our chosen approach. Following this, we present a series of analyses to estimate the causal effect of smoking cessation on weight gain.
+
+The results are organized into the following subsections:
+
+**2.1 Exploratory Analysis**
+
+This section provides an initial investigation into the dataset to uncover its key features, detect potential challenges, and set the stage for subsequent causal analysis.
+
+*2.1.1 Exploring the Data*
+
+*2.1.2 Analytical Strategy Overview*
+
+*2.1.3 Comparing the Treatment and Control Groups*
+
+*2.1.4 Causal Graphical Analysis: CPPDAG and ID*
+
+**2.2 Regression-Based Treatment Effect Estimation**
+
+In this section, we employ linear regression models to estimate the effect of smoking cessation on weight gain. We build models sequentially—from a simple unadjusted regression to fully adjusted models—demonstrating how the inclusion of additional confounders affects the estimated treatment effect. 
+
+*2.2.1 Model 1: Baseline (Unadjusted) Regression*
+
+*2.2.2 Model 2: Adjusting for Physical Activity*
+
+*2.2.3 Model 3: Adjusting for Physical Activity and Exercise*
+
+*2.2.4 Model 4: Fully Adjusted Model*
+
+**2.3 Propensity Score Methods for Confounder Adjustment**
+
+An examination of propensity score techniques, starting with simple stratification, followed by more robust approaches through propensity score matching, inverse probability weighting and standardization.
+
+*2.3.1 Propensity Score Estimation*
+
+*2.3.2 Propensity Score Matching*
+
+*2.3.3 Inverse Probability Weighting (IPW)*
+
+*2.3.4 Standardization*
+
+
+## 2.1 Exploratory Analysis
+
+This section provides a thorough investigation of the dataset, exploring distributions, relationships, and potential challenges, as well as outlining our initial approaches for causal inference.
+
+### 2.1.1 Exploring the Data
+
+Importing the data:
+```{r}
+metadata <- read.csv("nhefs_codebook.csv")
+data <- read.csv("nhefs_complete.csv") 
+```
+
+Dimensions:
+```{r}
+dimensions <- dim(data)
+print(dimensions) 
+```
+
+We ahve 1566 observations and 67 columns.
+
+Taking a look at the first few rows:
+```{r}
+print(t(head(data, 5)))
+```
+
+Checking for Missings in the data:
+```{r}
+missing_values <- sapply(data, function(x) sum(is.na(x)))
+print(missing_values)
+```
+There are some missings, however, the missings are not for variables we have primarily interest in including in our analysis (in fact all the variables that we include in our subsequent analysis are free of missing values).
+
+Overview of the key variables relevant for the analysis: 
+
+1. qsmk: "QUIT SMOKING BETWEEN 1ST QUESTIONNAIRE AND 1982, 1:YES, 0:NO" 
+2. wt71: "WEIGHT IN KILOGRAMS  IN 1971"
+3. wt82: "WEIGHT IN KILOGRAMS  IN 1982"
+4. wt82_71: "WEIGHT CHANGE IN KILOGRAMS" 
+5. sex: "0: MALE 1: FEMALE"
+6. age: "AGE IN 1971"
+
+The dataset contains many more variables which will be important to understand, but we will begin with those in our "basic" setup. 
+
+Since we are trying to investigate the effect on weight, let's take a closer look at out outcome variable. 
+```{r}
+ggplot(data, aes(x = wt71)) +
+  geom_histogram(binwidth = 2, fill = "skyblue", color = "black") +
+  labs(title = "Baseline Weight Distribution (wt71)",
+       x = "Weight in 1971", y = "Frequency")
+
+ggplot(data, aes(x = wt82)) +
+  geom_histogram(binwidth = 2, fill = "lightgreen", color = "black") +
+  labs(title = "Follow-up Weight Distribution (wt82)",
+       x = "Weight in 1982", y = "Frequency")
+
+ggplot(data, aes(x = wt82_71)) +
+  geom_histogram(binwidth = 2, fill = "lightgreen", color = "black") +
+  labs(title = "Distribution of the change in Weight (wt82_71)",
+       x = "Change in Weight from 1971 to 1982", y = "Frequency")
+```
+
+Both the Baseline Weight (wt71) and the Follow-up Weight (wt82) distribution are roughly unimodal and have a moderate right skew, meaning there are fewer individuals with higher weights. Although, the follow-up distribution appears shifted slightly to the right relative to the baseline distribution, suggesting that overall weight increased for many individuals in our data over time. Also, the peak seems to be slightly higher. The change in weight distribution is centered around a positive mean, indicating that, on average, individuals gained weight between 1971 and 1982. It resembles a bell-shaped curve, with most people experiencing a moderate weight gain, but there are tails on both sides indicating some individuals lost weight and some gained a substantial amount.
+
+To keep the original data as it is we generate another dataset:
+```{r}
+data_clean <- data
+```
+
+
+### 2.1.2 Analytical Strategy Overview
+
+In this analysis, our goal is to estimate the causal effect of smoking cessation on weight gain. Before starting our analysis, let us define the key components to ensure clarity in this report. Below is a brief overview.
+
+**Treatment:**
+
+The treatment in this study is smoking cessation. This is indicated by the variable *qsmk*, indicating whether an individual has quit smoking or not.
+It is coded as follows:
+
+- 1: "Yes" indicates that the individual quit smoking (treated group).
+- 0: "No" indicates that the individual did not quit smoking (control group).
+
+By comparing the outcomes between those who quit and those who did not, we aim to estimate the effect of quitting smoking on weight gain.
+
+
+**Outcome:**
+
+The outcome of interest in our case is weight gain which is defined as the difference between follow-up weight and baseline weight. Specifically, this is available and calculated in our dataset as the difference of the weight in 1982 and 1971:
+
+It serves as our measure of how the treatment (smoking cessation) impacts an individual's weight over time.
+
+
+**Effect (Average Treatment Effect, ATE)**
+
+The Average Treatment Effect (ATE) quantifies the causal effect of the treatment. In this context, it is defined as the difference in the average weight gain between the treated (those who quit smoking) and the control group (those who did not).
+
+The main goal of this analysis is to have this esitimate to be as reliable as possible. We start of by the naive assumption that we can just calculate it as difference of the two group means but will soon see that it is not as simple as that. We have to adjust for confounders.
+
+**Confounders**
+
+Confounders are variables that influence both the treatment assignment and the outcome. In observational studies such as ours, these factors can bias the estimate of the treatment effect if not properly controlled.
+
+Examples in Our Analysis:
+
+- Age: Older or younger individuals may have different probabilities of quitting smoking and different weight gain across the measured years.
+- Physical Activity: Variations in activity levels can affect weight gain and may also correlate with smoking behavior.
+
+To mitigate confounding bias, we adjust for these variables using regression models, propensity score estimation and inverse probability weights. 
+
+
+### 2.1.3 Comparing the Treatment and Control Groups
+
+In this subsection, we explore differences between the treatment (quitters) and control (non-quitters) groups with respect to the outcome variable—weight gain (wt82_71)—as well as other potentially confounding variables. This initial examination helps us understand baseline differences that might bias our estimates of the causal effect of smoking cessation.
+
+**Outcome Variable: Weight Gain**
+
+First we take a look at the outcome variable, which is the weight gain:
+```{r}
+summary_table <- data_clean %>% 
+  dplyr::group_by(qsmk) %>% 
+  dplyr::summarize(n = n(),
+            Mean_wt82_71 = round(mean(wt82_71, na.rm = TRUE), 2),
+            SD_wt82_71 = round(sd(wt82_71, na.rm = TRUE), 2))
+ktab <- kable(summary_table, caption = "Summary of Weight Gain by Smoking Cessation Status")
+kable_styling(ktab, full_width = FALSE)
+```
+From the table, it is evident that the control group is considerably larger, indicating that more individuals continued smoking than quit. Moreover, the preliminary summary suggests that smokers experienced a smaller average weight gain compared to those who quit smoking.
+
+Next, we compute a naive (unadjusted) Average Treatment Effect (ATE) by taking the difference in the average weight gain between the two groups:
+```{r}
+ate_obs <- mean(data_clean$wt82_71[data_clean$qsmk == 1]) - 
+  mean(data_clean$wt82_71[data_clean$qsmk == 0])
+cat("Naive ATE estimate (observational):", ate_obs, "\n") 
+```
+
+This initial calculation indicates a positive effect of smoking cessation on weight gain, suggesting that, on average, quitting smoking may lead to a greater increase in weight. However, this is a preliminary finding, as it does not account for potential confounding factors that could influence both smoking behavior and weight change. Further analysis using causal inference methods will be necessary to adjust for these confounders and validate this observation.
+
+**T-Tests for Additional Variables**
+
+To further assess group differences, we run simple t-tests for key variables. For instance, comparing weight gain:
+```{r}
+t.test(wt82_71 ~ qsmk, data = data_clean)
+```
+
+And comparing age between groups:
+```{r}
+t.test(age ~ qsmk, data = data_clean)
+```
+
+Running these tests provides insight into which baseline characteristics differ significantly between quitters and non-quitters. The significant differences in weight gain and age indicate that these groups are not directly comparable; notably, older individuals are more likely to quit smoking and tend to gain more weight. Such differences suggest that age is a confounder that must be adjusted for in our causal analysis.
+
+**Extended Baseline Comparison Across Multiple Covariates**
+
+Following the framework outlined by Hernán and Robins (Chapter 12), we extend our analysis to compare a broader set of baseline characteristics. First, we create derived variables for key indicators such as physical activity, gender, race, and education:
+```{r}
+data_clean <- data_clean %>%
+  mutate(
+    inactive = as.integer(active == 2),
+    little_exercise = as.integer(exercise == 2),
+    male = as.integer(sex == 0),
+    white_race = as.integer(race == 0),
+    university_educ = as.integer(education == 5)
+  )
+```
+We then compute summary statistics for a range of characteristics, stratified by smoking cessation status:
+```{r}
+baseline_table <- data_clean %>%
+  group_by(qsmk) %>%
+  summarise(
+    # Demographics
+    "Age (years)" = mean(age, na.rm = TRUE),
+    "Men (%)" = mean(male, na.rm = TRUE) * 100,
+    "White (%)" = mean(white_race, na.rm = TRUE) * 100,
+    "University Education (%)" = mean(university_educ, na.rm = TRUE) * 100,
+    
+    # Health measures
+    "Weight (kg)" = mean(wt71, na.rm = TRUE),
+    "Cigarettes per Day" = mean(smokeintensity, na.rm = TRUE),
+    "Years Smoking" = mean(smokeyrs, na.rm = TRUE),
+    "Little Exercise (%)" = mean(little_exercise, na.rm = TRUE) * 100,
+    "Inactive (%)" = mean(inactive, na.rm = TRUE) * 100,
+    
+    # Vital signs
+    "Systolic BP (mmHg)" = mean(sbp, na.rm = TRUE),
+    "Diastolic BP (mmHg)" = mean(dbp, na.rm = TRUE),
+    "Cholesterol (mg/dL)" = mean(cholesterol, na.rm = TRUE),
+    
+    # Health conditions
+    "Asthma (%)" = mean(asthma == 1, na.rm = TRUE) * 100,
+    "Chronic Bronchitis (%)" = mean(bronch == 1, na.rm = TRUE) * 100,
+    "High Blood Pressure (%)" = mean(hbp == 1, na.rm = TRUE) * 100,
+    "Diabetes (%)" = mean(diabetes == 1, na.rm = TRUE) * 100
+  ) %>%
+  pivot_longer(cols = -qsmk, names_to = "Characteristic", values_to = "value") %>%
+  pivot_wider(names_from = qsmk, values_from = value) %>%
+  dplyr::select(Characteristic, `1`, `0`)
+
+kable(baseline_table, 
+      digits = 1,
+      col.names = c("Characteristic", "Quitters", "Non-Quitters")) %>%
+  kable_styling(bootstrap_options = c("striped"))
+```
+The extended baseline comparison reveals significant differences in several characteristics between quitters and non-quitters, including age, gender, race, education, baseline weight, smoking intensity, exercise habits, and health indicators. These differences underscore the necessity of adjusting for these confounders in our analysis.
+
+**Implications for Causal Inference**
+
+The significant baseline differences suggest that the treatment (quitting smoking) and control (continuing smoking) groups are inherently different. For example, older individuals—who are more likely to quit—also tend to gain more weight. This confounding must be addressed in our subsequent causal analyses to isolate the true effect of smoking cessation on weight gain.
+
+Adopting the approach recommended by Hernán and Robins, we will iteratively refine our analysis by incorporating these covariates. Although our current strategy relies on prior knowledge to specify the causal Directed Acyclic Graph (DAG), future work could use causal discovery methods (such as the PC algorithm or IDA) to verify or uncover alternative causal structures. Note that such methods assume a closed system—meaning all relevant confounders are observed and there are no unmeasured common causes. In reality, factors such as psychological variables may influence both smoking cessation and weight gain but are not included in our dataset. Thus, our findings should be interpreted with caution.
+
+### 2.1.4 Causal Graphical Analysis: CPDAG and IDA
+
+In this subsection, we explore whether the relationships among key variables (e.g., smoking cessation, weight gain, demographics, and health indicators) can be learned directly from the data. We do this by applying the **PC algorithm**, a constraint-based causal discovery method, and then performing **IDA (Intervention/Do-Calculus Analysis)** on the resulting CPDAG (Completed Partially Directed Acyclic Graph). Our goal is to see if the data-driven approach suggests a direct causal effect of quitting smoking on weight gain, and how robust that effect might be across different DAGs in the equivalence class.
+
+**Reasoning for Causal Discovery:**
+
+Most of our analysis is grounded in an assumed causal structure informed by prior studies and subject-matter expertise (from Hernán and Robins’ work). However, it can be instructive to examine whether a purely data-driven method like the PC algorithm, which infers causal structure from conditional independence tests, produces a DAG that supports or contradicts our assumptions. This exercise may reveal:
+
+- **Missing Variables:** Variables not included in the model that might be important confounders.
+
+- **Mis-specified Directions:** Possible directions of causality that differ from our initial assumptions.
+
+- **Equivalence Classes:** Multiple DAGs can fit the data equally well, indicating uncertainty in causal directions.
+
+**Applying the PC Algorithm:**
+
+We first remove rows with missing values (as required by IDA) and then calculate the correlation matrix to be used for the conditional independence tests:
+```{r}
+vars <- c("qsmk", "wt82_71", "age", "sex", "race", "education", 
+          "smokeyrs", "smokeintensity", "active", "exercise")
+data_subset <- na.omit(data_clean[, vars])  
+
+suffStat <- list(C = cor(data_subset), n = nrow(data_subset))
+
+pc_fit <- pc(suffStat, indepTest = gaussCItest, alpha = 0.05, 
+             labels = colnames(data_subset))
+plot(pc_fit@graph)
+```
+The PC algorithm makes several strong assumptions:
+
+1.	**Causal Markov and Faithfulness:** The observed conditional independencies must match those implied by the true causal DAG.
+
+2.	**No Hidden Confounders:** All relevant confounders are measured and included.
+
+3.	**No Selection Bias:** The data is a representative sample of the population of interest.
+
+These assumptions are likely to be violated for our model, for example important unmeasured confounders such as psychological factors are omitted, thus, the inferred graph may be incomplete or incorrect.
+
+**Estimating Causal Effects with IDA**
+
+We use IDA to estimate the potential causal effect of qsmk (column 1 in our data subset) on wt82_71 (column 2). IDA systematically considers each DAG in the equivalence class represented by the CPDAG, calculating the causal effect in each DAG:
+```{r}
+cpdag_fixed <- dag2cpdag(pc_fit@graph)
+ida_estimates <- ida(1, 2, cov(data_subset), cpdag_fixed)
+ida_estimates
+```
+These estimates represent a range of possible causal effects of qsmk on wt82_71 under different valid DAGs consistent with the CPDAG. Notably, some estimates are zero, suggesting no causal effect in certain DAGs, while others suggest a positive effect of quitting smoking on weight gain. This range underscores the uncertainty in our causal conclusions when relying solely on data-driven structure learning, especially when the set of variables may be incomplete.
+
+**Interpreting the Results and Limitations:**
+
+1. **Incomplete Variable Set:** Our subset may not capture all relevant confounders (e.g., psychological factors, dietary habits, or other lifestyle variables).
+
+2.	**Equivalence Classes:** The PC algorithm often yields multiple DAGs that are indistinguishable from the observed conditional independencies. This can lead to a range of causal effect estimates in IDA.
+
+3.	**Focus of This Analysis:** While causal discovery methods are informative, our main focus remains on estimating the effect of smoking cessation using established causal inference approaches (e.g., regression adjustment, propensity score methods).
+
+Because the PC algorithm did not detect or fully incorporate certain key confounders (likely due to omitted variables and the complexity of the data), the resulting graph is not a definitive representation of the true causal structure. Nonetheless, it highlights that there may be multiple plausible causal pathways and underscores the importance of thorough confounder adjustment.
+
+
+## 2.2 Regression-Based Treatment Effect Estimation
+
+We now move on to estimating the effect of smoking cessation on weight gain via regression models. Our outcome variable, $\text{wt82_71}$, is the change in weight between 1971 and 1982, measured in kilograms. In this section, we start with a simple unadjusted model and then progressively include confounders to see how the estimated treatment effect changes.
+
+### 2.2.1 Model 1: Baseline (Unadjusted) Regression
+
+As a first step, we fit a linear regression model with $\text{wt82_71}$ as the outcome and a single predictor, $\text{qsmk}$ (an indicator for whether an individual quit smoking or not). In equation form:
+
+$$\text{wt82_71}_i = \beta_0 + \beta_1 \, \text{qsmk}_i + \epsilon_i,$$
+
+where $\text{wt82_71}_i$ is the weight change for individual i, $\text{qsmk}_i = 1$ if individual $i$ quit smoking and 0 otherwise, $\beta_1$ is the coefficient representing the average difference in weight change between quitters and non-quitters, and $\epsilon_i$ is the error term.
+
+Implementing this model:
+```{r}
+m1 <- lm(wt82_71 ~ qsmk, data = data_clean)
+m1 <- lm(wt82_71 ~ qsmk, data = data_clean)
+summary(m1)
+
+coefs <- coef(m1)               
+se <- sqrt(diag(vcov(m1)))      
+diff_means <- coefs[2]    
+diff_means_ci <- c(coefs[2] - 1.96 * se[2], coefs[2] + 1.96 * se[2]) 
+
+cat("Estimated difference in means (quitters - non-quitters):", diff_means, "\n")
+cat("95% CI for difference in means:", diff_means_ci, "\n")
+```
+$\beta_1 = 2.54$ indicates that, on average, individuals who quit smoking gained approximately **2.54 kg** more than those who continued smoking. The 95% confidence interval (CI) for this estimate can be calculated and typically does not include zero, implying statistical significance at the 5% level.
+
+However, as we have discussed, this unadjusted model may not reflect a true causal effect if there are differences in other factors (e.g., age, activity level) that both influence the likelihood of quitting and affect weight gain. Therefore, we must be cautious in interpreting $\beta_1$ as a causal effect.
+
+### 2.2.2 Model 2: Adjusting for Physical Activity
+
+#### **Motivation for Including Confounders**
+
+Based on our previous exploratory analysis, individuals who quit smoking tend to differ systematically from those who continue smoking. For instance, older participants are more likely to quit and may also have different baseline health or activity profiles that influence weight gain. If we do not adjust for such confounders, our estimate of $\beta_1$ could be biased.
+
+The following figures illustrate that quitters, on average, report higher activity levels and more frequent exercise compared to non-quitters. This difference alone could lead to a biased estimate of the effect of quitting on weight gain if physical activity also influences weight change.
+```{r}
+par(mfrow=c(1,2), mar=c(5,5.5,1,1))
+
+out_active <- histbackback(split(data_clean$active, data_clean$qsmk), 
+                           brks=0:3 - 0.5,
+                           xlim=c(
+                             -max(table(data_clean$active[data_clean$qsmk==0]))*1.2, 
+                              max(table(data_clean$active[data_clean$qsmk==1]))*1.2
+                           ),
+                           axes=FALSE)
+axis(1)
+axis(2, las=1, at=0:2, labels=0:2)
+mtext(c("Untreated   ", "   Treated"), side=1, 
+      at=c(-max(table(data_clean$active[data_clean$qsmk==0]))*0.5, 
+            max(table(data_clean$active[data_clean$qsmk==1]))*0.5),
+      line=3, cex=1.5)
+mtext("Activity Level", 
+      side=2, at=1, line=2.4, cex=1.5)
+barplot(-out_active$left, col="royalblue", horiz=TRUE, space=0, add=TRUE, axes=FALSE)
+barplot(out_active$right, col="darkred", horiz=TRUE, space=0, add=TRUE, axes=FALSE)
+
+out_exercise <- histbackback(split(data_clean$exercise, data_clean$qsmk), 
+                             brks=0:3 - 0.5,
+                             xlim=c(
+                               -max(table(data_clean$exercise[data_clean$qsmk==0]))*1.2, 
+                                max(table(data_clean$exercise[data_clean$qsmk==1]))*1.2
+                             ),
+                             axes=FALSE)
+axis(1)
+axis(2, las=1, at=0:2, labels=0:2)
+mtext(c("Untreated   ", "   Treated"), side=1, 
+      at=c(-max(table(data_clean$exercise[data_clean$qsmk==0]))*0.5, 
+            max(table(data_clean$exercise[data_clean$qsmk==1]))*0.5),
+      line=3, cex=1.5)
+mtext("Exercise Level", 
+      side=2, at=1, line=2.4, cex=1.5)
+barplot(-out_exercise$left, col="royalblue", horiz=TRUE, space=0, add=TRUE, axes=FALSE)
+barplot(out_exercise$right, col="darkred", horiz=TRUE, space=0, add=TRUE, axes=FALSE)
+```
+Note:
+
+*Activity Level (0=Very Active, 1=Moderately Active, 2=Inactive)*
+
+*Exercise Level (0=Much, 1=Moderate, 2=Little or None)*
+
+The active and exercise variables overlap substantially in what they measure (both relate to physical activity levels). Including two highly correlated variables can introduce multicollinearity, which can inflate variance estimates and make it harder to interpret individual coefficients.
+
+Checking for pairwise correlation:
+```{r}
+cor(data_clean$active, data_clean$exercise, use = "complete.obs")
+```
+It turns out that this correlation is very low.
+
+#### **Model 2**
+
+To account for at least one potential confounder, we first include the variable $\text{active}$ (activity level) in our regression model:
+
+$\text{wt82_71}_i = \beta_0 + \beta_1 \, \text{qsmk}_i + \beta_2 \, \text{active}_i + \epsilon_i.$
+
+Implementing the adjusted model:
+```{r}
+m2 <- lm(wt82_71 ~ qsmk + active, data = data_clean)
+summary(m2)
+```
+
+After adjusting for physical activity:
+
+- The estimated coefficient for $\text{qsmk}$ (quitting) increases slightly (from 2.54 to 2.60), suggesting that, on average, quitters gain even more weight relative to non-quitters once we account for their activity levels.
+
+-	The coefficient for $\text{active}$ is negative, implying that more active individuals tend to gain less weight over this period.
+
+This change in the estimate for $\text{qsmk}$ highlights the importance of proper confounder adjustment: failing to adjust for activity would have led us to a slightly different (potentially underestimated) estimate of the effect of quitting smoking on weight gain.
+
+### 2.2.3 Model 3: Adjusting for Physical Activity and Exercise
+
+In Model 3, we extend our regression by including both physical activity (active) and recreational exercise (exercise) as covariates. This allows us to control for two aspects of physical behavior that may confound the relationship between smoking cessation and weight gain. The model is specified as follows:
+
+$$\text{wt82_71}_i = \beta_0 + \beta_1 \, \text{qsmk}_i + \beta_2 \, \text{active}_i + \beta_3 \, \text{exercise}_i + \epsilon_i,$$
+where $\text{qsmk}_i$ indicates whether individual i quit smoking (1 if yes, 0 otherwise), $\text{active}_i$ and $\text{exercise}_i$ are categorical measures of physical activity and exercise, respectively, and $\beta_1$ represents the average difference in weight gain (in kg) associated with quitting smoking, after adjusting for both activity and exercise.
+
+Implementing the model:
+```{r}
+m3 <- lm(wt82_71 ~ qsmk + active + exercise, data = data_clean)
+summary(m3)
+```
+The estimated coefficient for qsmk is 2.61, indicating that, after adjusting for both active and exercise, quitters gained on average about 2.61 kg more than non-quitters. The coefficient for active is negative and statistically significant, suggesting that higher activity levels are associated with less weight gain.	The coefficient for exercise is not statistically significant, and its inclusion does not substantially change the estimate for qsmk.
+
+#### **Model Comparison**
+
+To assess whether adding exercise improves the model, we compare the Akaike Information Criterion (AIC) across models. For a small number of predictors, a lower AIC indicates a better trade-off between model fit and complexity.
+```{r}
+AIC(m1, m2, m3)
+```
+The results show that Model 3 has a slightly higher AIC than Model 2. This suggests that including the variable exercise does not improve the model’s fit substantially beyond what is already captured by active. However, this does not necessarily mean that exercise is redundant—its effect might be weak or already partly reflected in the active measure. Future model selection could consider alternative formulations or interaction terms if theoretically justified.
+
+### 2.2.4 Model 4: Fully Adjusted Model
+
+Building on the previous models and following the guidance from Causal Inference: What If by Hernán and Robins, we now specify a fully adjusted model that includes a broader set of potential confounders:
+
+- **Demographics:** sex, age, race, education
+- **Smoking-related:** intensity (number of cigarettes per day), duration (years smoking)
+- **Physical behavior:** active and exercise
+- **Baseline weight:** (if available and deemed relevant)
+
+The fully adjusted model is:
+
+$$
+\begin{aligned}
+\text{wt82_71}_i =\; &\beta_0 + \beta_1 \, \text{qsmk}_i + \beta_2 \, \text{sex}_i + \beta_3 \, \text{age}_i + \beta_4 \, \text{race}_i \\
+&+ \beta_5 \, \text{education}_i + \beta_6 \, \text{smokeintensity}_i + \beta_7 \, \text{smokeyrs}_i \\
+&+ \beta_8 \, \text{active}_i + \beta_9 \, \text{exercise}_i + \epsilon_i.
+\end{aligned}
+$$
+
+Implementing the Model:
+```{r}
+m4 <- lm(wt82_71 ~ qsmk + sex + age + race + education + 
+         smokeintensity + smokeyrs + active + exercise, data = data_clean)
+summary(m4)
+```
+Key observations from Model 4:
+
+- The estimated coefficient for **qsmk** increases to **3.24**, suggesting that after adjusting for all the specified confounders, quitters gain on average about 3.24 kg more than non-quitters.
+
+- Demographic variables like **age** play a significant role: the negative coefficient for age indicates that older individuals tend to gain less weight over the period, which may reflect differences in metabolism or lifestyle.
+
+- Other variables (sex, race, education, smoking intensity, and exercise) are not statistically significant in this model, though they may still be important for correctly specifying the causal model.
+
+- The inclusion of these confounders refines our estimated treatment effect, indicating that the unadjusted or partially adjusted models were likely biased.
+
+Finally, we can assess the overall fit of Model 4 using AIC:
+```{r}
+AIC(m4)
+```
+The AIC is considerably lower than the AICs for the previous models. This suggests that including additional covariates improves the model’s ability to explain the variation in weight gain. 
+
+
+## 2.3 Propensity Score Methods for Confounder Adjustment
+
+Propensity score (PS) methods are a key set of techniques for adjusting for observed confounders in observational studies. By modeling the probability of receiving a treatment (in our case, quitting smoking) given a set of baseline covariates, we can create a more balanced comparison between treated and untreated groups. In this section, we introduce three main approaches:
+
+	1.	**Propensity Score Estimation** (common to all PS methods)
+	
+	2.	**Propensity Score Matching** (pairing individuals with similar PS)
+	
+	3.	**Inverse Probability Weighting (IPW)** (weighting observations by the inverse of their PS)
+
+
+
+### 2.3.1 Propensity Score Estimation
+
+A **propensity score** is defined as the probability of receiving the treatment (in our case, quitting smoking, $\text{qsmk} = 1$) given the observed covariates. We estimate it via a logistic regression model including the key confounders identified in our earlier analysis:
+
+```{r}
+m.ps <- glm(
+  qsmk ~ sex + age + race + education + smokeintensity + smokeyrs + active + exercise,
+  data = data_clean,
+  family = "binomial"
+)
+data_clean$ps <- predict(m.ps, type = "response")
+summary(data_clean$ps)
+```
+This indicates that the propensity scores range from about 0.044 to 0.743, meaning the predicted probability of quitting smoking lies between 4.4% and 74.3% across individuals in the dataset.
+
+#### **Propensity Score Distribution**
+
+To get a sense of whether there is adequate overlap in the propensity scores between quitters and non-quitters, we can plot back-to-back histograms and a scatter plot. Overlap is crucial for causal inference: if the two groups have very different ranges of propensity scores, it can be difficult to make fair comparisons.
+```{r}
+par(mfrow=c(1, 2))
+
+outps <- histbackback(split(data_clean$ps, data_clean$qsmk), axes = FALSE)
+axis(1)
+axis(
+  2, las = 1,
+  at = 1:length(outps$breaks) - 0.5,
+  labels = round(seq(
+    min(data_clean$ps, na.rm = TRUE),
+    max(data_clean$ps, na.rm = TRUE),
+    length.out = length(outps$breaks)
+  ), 2)
+)
+mtext(c("Not    ", "      Quit"), side = 1, at = c(-20, 20), line = 3, cex = 1.5)
+mtext("Propensity Score", side = 2, at = 6, line = 3, cex = 1.5)
+barplot(-outps$left, col="royalblue", horiz=TRUE, space=0, add=TRUE, axes=FALSE)
+barplot(outps$right, col="darkred", horiz=TRUE, space=0, add=TRUE, axes=FALSE)
+
+plot(
+  data_clean$ps, jitter(as.numeric(data_clean$qsmk) + 0.5),
+  pch = 16, cex = 0.5, axes = FALSE, type = "p",
+  col = c("royalblue", "darkred")[as.numeric(data_clean$qsmk) + 1],
+  xlim = c(0, 1), ylim = c(0, 2), xlab = "", ylab = ""
+)
+axis(1)
+mtext(c("Not", "Quit"), side = 2, at = c(0.5, 1.5), line = 3, las = 1, adj=0, cex=1.5)
+mtext("Propensity Score", side = 1, at = 0.5, line = 2.5, cex=1.5)
+
+lines(quantile(data_clean$ps[data_clean$qsmk == 0])[c(2, 4)], c(0.85, 0.85), col="royalblue")
+lines(rep(quantile(data_clean$ps[data_clean$qsmk == 0])[3], 2), c(0.8, 0.9), col="royalblue")
+lines(quantile(data_clean$ps[data_clean$qsmk == 1])[c(2, 4)], c(1.15, 1.15), col="darkred")
+lines(rep(quantile(data_clean$ps[data_clean$qsmk == 1])[3], 2), c(1.1, 1.2), col="darkred")
+```
+Although the distribution of propensity scores differs between quitters (red) and non-quitters (blue), there is a reasonable overlap region. Quitters generally have higher propensity scores (as expected, because they actually quit), but the range is not entirely disjoint from that of non-quitters.
+
+#### **Stratification by Propensity Score**
+
+A straightforward way to use propensity scores is stratification: we divide the dataset into strata (e.g., quintiles) based on the estimated propensity scores. Within each stratum, individuals who quit and those who did not quit are expected to be more comparable in terms of their baseline covariates.
+
+Discretize propensity scores into quintiles:
+```{r}
+data_clean$psgp <- cut(
+  data_clean$ps,
+  breaks = quantile(data_clean$ps, probs = seq(0, 1, 0.2), na.rm = TRUE),
+  labels = c("Q1","Q2","Q3","Q4","Q5"),
+  right = FALSE, include.lowest = TRUE
+)
+```
+
+**Checking Balance Within Strata**
+
+To illustrate how stratification can improve balance, we check age across the five propensity score quintiles for both groups. Ideally, if the stratification is effective, the difference in mean (or median) age between quitters and non-quitters should be smaller within each quintile than in the overall sample.
+```{r}
+par(mar = c(5, 5.5, 1, 1))
+plot(0, type="n", axes=FALSE, xlim=c(0.75, 6.25), ylim=range(data_clean$age, na.rm=TRUE),
+     xlab="", ylab="")
+axis(1, at=1:5, labels=paste("Q", 1:5, sep=""))
+axis(1, at=6, labels="")
+axis(2, las=1)
+mtext("Age", side=2, at=mean(range(data_clean$age, na.rm=TRUE)), line=4.5, cex=1.5)
+mtext("Quintiles of Propensity Score", side=1, at=3, line=2.5, cex=1.5)
+mtext("Overall", side=1, at=6, line=1)
+
+# Overall distribution for each group
+lines(rep(6 - 0.05, 2), quantile(data_clean$age[data_clean$qsmk == 0], probs=c(0.25, 0.75), na.rm=TRUE), col=2)
+lines(rep(6 + 0.05, 2), quantile(data_clean$age[data_clean$qsmk == 1], probs=c(0.25, 0.75), na.rm=TRUE), col=4)
+
+for(i in 1:5) {
+  q_label <- paste("Q", i, sep="")
+  
+  # Untreated (qsmk == 0)
+  lines(
+    rep(i - 0.05, 2),
+    quantile(data_clean$age[data_clean$qsmk == 0 & data_clean$psgp == q_label], probs=c(0.25, 0.75), na.rm=TRUE),
+    col="royalblue"
+  )
+  lines(
+    c(i - 0.08, i - 0.02),
+    rep(quantile(data_clean$age[data_clean$qsmk == 0 & data_clean$psgp == q_label], 0.5, na.rm=TRUE), 2),
+    col="royalblue"
+  )
+  
+  # Treated (qsmk == 1)
+  lines(
+    rep(i + 0.05, 2),
+    quantile(data_clean$age[data_clean$qsmk == 1 & data_clean$psgp == q_label], probs=c(0.25, 0.75), na.rm=TRUE),
+    col="darkred"
+  )
+  lines(
+    c(i + 0.02, i + 0.08),
+    rep(quantile(data_clean$age[data_clean$qsmk == 1 & data_clean$psgp == q_label], 0.5, na.rm=TRUE), 2),
+    col="darkred"
+  )
+}
+```
+In this example, we observe that age is more balanced within each propensity score quintile compared to the overall sample. Ideally, we would assess balance for all covariates included in the propensity score model—improved balance supports the idea that comparing quitters and non-quitters within each stratum yields a less biased treatment effect estimate. Although stratification shows potential to enhance balance, it typically adjusts for one variable at a time. Therefore, we decided to apply propensity score matching, which allows us to adjust for many confounders simultaneously and create a more comparable sample across treatment groups.
+
+### 2.3.2 Propensity Score Matching
+
+As discussed, our goal is to achieve balance in key confounders between the treated (quitters) and control (non-quitters) groups. Propensity score matching (PSM) accomplishes this by pairing each treated individual with one or more controls who have a similar propensity score, thereby creating a matched sample that is more comparable across treatment groups.
+
+#### **Matching Procedure**
+
+We perform a simple nearest-neighbor matching procedure with replacement. We begin by splitting the data into two subsets: those who quit smoking ($\text{qsmk} = 1$) and those who did not quit ($\text{qsmk} = 0$). For each treated individual, we search for the control whose propensity score is closest in absolute difference:
+```{r}
+data_clean$qsmk <- as.numeric(data_clean$qsmk)
+
+dat0 <- data_clean[data_clean$qsmk == 0, ]  
+dat1 <- data_clean[data_clean$qsmk == 1, ]  
+
+match.dat0 <- dat1  
+
+for (i in 1:nrow(dat1)) {
+  tmp <- dat0 
+  tmp$difps <- abs(tmp$ps - dat1$ps[i])
+  tmp <- tmp[order(tmp$difps), ] 
+  
+  if(nrow(tmp) == 0) {
+    warning(paste("No match found for treated subject", i))
+    next
+  }
+  
+  match.dat0[i, ] <- tmp[1, !(names(tmp) %in% c("difps"))]
+}
+match.dat <- rbind(match.dat0, dat1)
+dim(match.dat)
+```
+This indicates 806 total rows (403 treated and 403 matched controls, assuming 1:1 matching) and 74 variables (we keep the ones created).
+
+#### **Estimating the Treatment Effect in the Matched Sample**
+
+Next, we estimate the Average Treatment Effect (ATE) by comparing mean outcomes (weight gain, wt82_71) between the matched treated and matched control individuals:
+```{r}
+ATE.mt <- mean(match.dat$wt82_71[match.dat$qsmk == 1]) -
+          mean(match.dat$wt82_71[match.dat$qsmk == 0])
+ATE.mt
+```
+
+This implies that, in the matched sample, quitters gained on average about **3.28 kg** more than non-quitters. Comparing this to our earlier **naïve ATE** (e.g., around 2.54 kg) suggests that failing to adjust for confounders in the naive analysis likely **underestimated** the true effect of quitting smoking on weight gain.
+
+#### **Assessing Covariate Balance**
+
+A crucial step in propensity score matching is verifying that the matching process improved balance in the observed covariates. Below, we plot key variables (e.g., age, physical activity, smoking intensity, and education) against the propensity score in the matched sample. If matching worked well, the two groups (blue = did not quit, red = quit) should have similar distributions across the range of propensity scores.
+
+```{r covbyps, fig.height=5, fig.width=12, dpi=100, echo=FALSE}
+# Age vs. Propensity Score
+par(mfrow = c(1,2))
+plot(match.dat$ps, match.dat$age, 
+     xlab = "Propensity Score", 
+     ylab = "Age", 
+     col = c("royalblue", "darkred")[match.dat$qsmk + 1],
+     pch = 16, cex = 1.2, 
+     main = "Age vs. Propensity Score")
+lines(lowess(match.dat$ps[match.dat$qsmk == 0],
+             match.dat$age[match.dat$qsmk == 0]), 
+      lwd = 2, col = "royalblue")
+lines(lowess(match.dat$ps[match.dat$qsmk == 1],
+             match.dat$age[match.dat$qsmk == 1]), 
+      lwd = 2, col = "darkred")
+legend("topright", legend = c("Did Not Quit", "Quit"), 
+       fill = c("royalblue", "darkred"), cex = 1.2)
+
+# Physical Activity vs. Propensity Score
+plot(match.dat$ps, match.dat$active, 
+     xlab = "Propensity Score", 
+     ylab = "Physical Activity", 
+     col = c("royalblue", "darkred")[match.dat$qsmk + 1],
+     pch = 16, cex = 1.2, 
+     main = "Physical Activity vs. Propensity Score")
+lines(lowess(match.dat$ps[match.dat$qsmk == 0],
+             match.dat$active[match.dat$qsmk == 0]), 
+      lwd = 2, col = "royalblue")
+lines(lowess(match.dat$ps[match.dat$qsmk == 1],
+             match.dat$active[match.dat$qsmk == 1]), 
+      lwd = 2, col = "darkred")
+legend("topright", legend = c("Did Not Quit", "Quit"), 
+       fill = c("royalblue", "darkred"), cex = 1.2)
+
+# Smoking Intensity vs. Propensity Score
+par(mfrow = c(1,2))
+plot(match.dat$ps, match.dat$smokeintensity, 
+     xlab = "Propensity Score", 
+     ylab = "Smoking Intensity", 
+     col = c("royalblue", "darkred")[match.dat$qsmk + 1], 
+     pch = 16, cex = 1.2, main = "smokeintensity vs. Propensity Score")
+lines(lowess(match.dat$ps[match.dat$qsmk == 0],
+             match.dat$smokeintensity[match.dat$qsmk == 0]), 
+      lwd = 2, col = "royalblue")
+lines(lowess(match.dat$ps[match.dat$qsmk == 1],
+             match.dat$smokeintensity[match.dat$qsmk == 1]), 
+      lwd = 2, col = "darkred")
+legend("topright", legend = c("Did Not Quit", "Quit"), 
+       fill = c("royalblue", "darkred"), cex = 1.2)
+
+# Education vs. Propensity Score
+edu_numeric <- as.numeric(as.character(match.dat$education))
+plot(match.dat$ps, edu_numeric, 
+     xlab = "Propensity Score", 
+     ylab = "Education (Numeric)", 
+     col = c("royalblue", "darkred")[match.dat$qsmk + 1], 
+     pch = 16, cex = 1.2, main = "Education vs. Propensity Score")
+lines(lowess(match.dat$ps[match.dat$qsmk == 0],
+             edu_numeric[match.dat$qsmk == 0]), 
+      lwd = 2, col = "royalblue")
+lines(lowess(match.dat$ps[match.dat$qsmk == 1],
+             edu_numeric[match.dat$qsmk == 1]), 
+      lwd = 2, col = "darkred")
+legend("topright", legend = c("Did Not Quit", "Quit"), 
+       fill = c("royalblue", "darkred"), cex = 1.2)
+```
+Ideally, if the matching has worked perfectly, the blue (non-quitter) and red (quitter) lines would lie close together across the range of propensity scores for each covariate, indicating similar distributions in each PS region.
+
+We do see some **improvement** in balance compared to the original, unmatched data, but there is still **residual separation** in some variables (e.g., physical activity, education). This suggests that the matching procedure did not entirely remove differences between the groups.
+
+**Limitations and Next Steps**
+
+Although propensity score matching is a powerful technique, it has several limitations:
+
+1. **Residual Imbalance:** If there is insufficient overlap in propensity scores, or if some individuals do not have a close match, imbalance can remain.
+
+2.	**Unmeasured Confounding:** Like all observational methods, PSM can only adjust for measured confounders. If unmeasured or time-varying confounders exist, bias may persist.
+
+3.	**Dynamic Variables:** In longitudinal studies, confounders and treatment status may change over time, complicating a single baseline matching approach.
+
+In our case, the persistence of some imbalance suggests that the matching algorithm may not have fully accounted for all differences—particularly if there are unmeasured or time-varying factors influencing both the decision to quit smoking and weight gain. As discussed by Hernán and Robins, more advanced techniques or additional data may be necessary to address these complexities.
+
+
+## 2.3.3 Inverse Probability Weighting 
+
+To further refine our causal estimate, we next explore Inverse Probability Weighting (IPW), another propensity score–based method that reweights the entire sample rather than matching individuals. IPW reweights the observational data to create a pseudo‐population in which the treatment (in this case smoking cessation) is statistically independent of the covariates (denoted by $L$, such as age, gender, activiy level, etc.). In this pseudo‐population, every individual’s contribution is scaled by the inverse of the probability of having received the treatment they actually did (i.e. the propensity score), so that confounding by $L$ is removed. This balancing means that the mean outcome (the change in the weight) in the reweighted data reflects the “standardized” outcome we would observe if everyone had the same chance of quitting smoking.
+
+We can do IP weighting using "non-stabilizied" or "stabilized" IP weights. With non-stabilized weights, the variance is often larger, and so to adjust for this we can use stabilized weights which multiply by a factor (usually the marginal probability of treatment) such that the overall mean weight is 1, which keeps the pseudo-population the same size as the original and hence reduces variance. Both approaches yield the same effect estimates, but stabilized weights tend to be more numerically stable.Even though both approaches lead to the same effect estimate, stabilized weights are often preferred because they tend to produce narrower confidence intervals. We can define them below: 
+
+#### Definition
+
+1. **Propensity Score Estimation:**  
+   Estimate the probability of receiving the treatment given the covariates, i.e., $P(A=1 \mid L)$
+
+2. **Non Standardized Weights:**  
+   - For individuals who quit smoking ($A=1$):  
+     \[
+     w = \frac{1}{P(A=1 \mid L)}
+     \]
+   - For untreated individuals $A=0$):  
+     \[
+     w = \frac{1}{1 - P(A=1 \mid L)}
+     \]
+     
+3. **Standardized Weights:**  
+   - For treated individuals ($A=1$):  
+     \[
+     w = \frac{P(A=1)}{P(A=1 \mid L)}
+     \]
+   - For untreated individuals $A=0$):  
+     \[
+     w = \frac{P(A=0)}{1 - P(A=1 \mid L)}
+     \]
+
+We want to test if both approaches yield similar results, hence we implement both methods. We create a function to perform stabilized IPW, and non-stabilized IPW. Theory tells us that the outcomes should be the same, although the variance should be better for the stabilized results, so we take a look at if this holds in practice. 
+
+```{r}
+perform_ipw <- function(data) {
+  # Define treatment and outcome
+  treatment <- "qsmk"
+  outcome <- "wt82_71"
+  
+  # Create the propensity score formula with quadratic terms
+  ps_formula <- qsmk ~ sex + race + education + exercise + active + 
+                 age + I(age^2) + # age and age squared 
+                 wt71 + I(wt71^2) + # baseline weight and baseline weight squared 
+                 smokeintensity + I(smokeintensity^2) + # smoke intensity and quadratic 
+                 smokeyrs + I(smokeyrs^2) # same here 
+  
+  # Fit propensity score model
+  ps_model <- glm(ps_formula, family = binomial(link = "logit"), data = data)
+  
+  # Get propensity scores
+  ps <- predict(ps_model, type = "response")
+  
+  # Calculate overall probability of treatment
+  p_treat <- mean(data$qsmk, na.rm = TRUE)
+  
+  # Calculate weights for the stabilized 
+  data$sw <- ifelse(data$qsmk == 1, 
+                   p_treat / ps, 
+                   (1 - p_treat) / (1 - ps))
+  
+  # non stabilized 
+  data$nsw <- ifelse(data$qsmk == 1, 
+                    1 / ps, 
+                    1 / (1 - ps))
+  
+  # Fit weighted models
+  sw_model <- lm(wt82_71 ~ qsmk, data = data, weights = data$sw)
+  nsw_model <- lm(wt82_71 ~ qsmk, data = data, weights = data$nsw)
+  unw_model <- lm(wt82_71 ~ qsmk, data = data)
+  
+  # Print results
+  cat("IPW Results:\n")
+  cat("Unweighted estimate:", round(coef(unw_model)["qsmk"], 2), "kg\n")
+  cat("Stabilized IPW estimate:", round(coef(sw_model)["qsmk"], 2), "kg\n")
+  cat("Non-stabilized IPW estimate:", round(coef(nsw_model)["qsmk"], 2), "kg\n")
+  
+  return(data)
+}
+```
+We compute the IPW estimates, and need to check for the distribution of the computed weight. It's important especially to confirm that the stabilized weights have a mean of 1 to ensure that the methods is working correctly. 
+
+```{r}
+weighted_data <- perform_ipw(data_clean)
+```
+
+```{r}
+# Analyze the distribution of weights
+summary(weighted_data$sw)  # Stabilized weights
+summary(weighted_data$nsw) # Non-stabilized weights
+
+# Check means
+cat("Mean of unstabilized weights: ", mean(weighted_data$nsw, na.rm=TRUE))
+cat("\nMean of stabilized weights: ", mean(weighted_data$sw, na.rm=TRUE))
+```
+We can see that the mean of the stabilized weights is 1, whereas the mean of the unstabilized weights is 2. This is good, and confirms that the stabilization has worked as intended. We can plot some histograms to better understand the distribution of the weights for the stabilized and unstabilized weights. 
+
+```{r}
+# Create histograms
+hist(weighted_data$nsw, main="Distribution of Unstabilized Weights", 
+     xlab="Weight Value", breaks=30)
+```
+
+We observe that the distribution of the non-standardized weights is heavily right-tailed, which could be bad since it may drive more impact from outliers rather than the mean of the distribution. 
+
+
+```{r}
+hist(weighted_data$sw, main="Distribution of Stabilized Weights", 
+     xlab="Weight Value", breaks=30)
+```
+
+However, for the standardized weights, the distribution looks much more normal. 
+
+
+Overall we observe a mean estimate for the weight change of 3.38kg for both the non-stabilized and stabilized methods. This is in contrast to the unweighted estimate of 2.54, hence we are clearly seeing an substantial change in the ATE. 
+
+Next, we will proceed to check covariate balance using these weights. 
+
+```{r}
+check_balance <- function(data, var) {
+  
+  # Calculate means for each group
+  unw_means_0 <- mean(data[[var]][data$qsmk == 0], na.rm = TRUE)
+  unw_means_1 <- mean(data[[var]][data$qsmk == 1], na.rm = TRUE)
+  unw_diff <- unw_means_1 - unw_means_0
+  
+  # Calculate weighted means (using stabilized weights)
+  wtd_means_0 <- weighted.mean(data[[var]][data$qsmk == 0], data$sw[data$qsmk == 0], na.rm = TRUE)
+  wtd_means_1 <- weighted.mean(data[[var]][data$qsmk == 1], data$sw[data$qsmk == 1], na.rm = TRUE)
+  wtd_diff <- wtd_means_1 - wtd_means_0
+  
+  # Calculate standardized difference (divide by pooled standard deviation)
+  sd_var <- sd(data[[var]], na.rm = TRUE)
+  std_unw_diff <- unw_diff / sd_var
+  std_wtd_diff <- wtd_diff / sd_var
+  
+  return(data.frame(
+    variable = var, unw_mean_0 = unw_means_0, unw_mean_1 = unw_means_1, unweighted_diff = unw_diff, wtd_mean_0 = wtd_means_0, wtd_mean_1 = wtd_means_1, weighted_diff = wtd_diff, std_unweighted = std_unw_diff, std_weighted = std_wtd_diff
+  ))
+}
+
+# Check balance for key variables
+vars_to_check <- c("age", "smokeintensity", "wt71", "smokeyrs", "education", "exercise")
+
+results <- data.frame()
+for (var in vars_to_check) {
+  if(var %in% names(weighted_data)) {
+    results <- rbind(results, check_balance(weighted_data, var))
+  }
+}
+
+# Set up plotting area 
+par(mar=c(5, 6, 4, 2) + 0.1)
+
+# Create a more informative barplot
+bp <- barplot(
+  t(as.matrix(results[, c("unweighted_diff", "weighted_diff")])),
+  beside = TRUE,
+  horiz = FALSE,
+  names.arg = results$variable,
+  col = c("#E41A1C", "#377EB8"),
+  main = "Covariate Balance Before and After Weighting",
+  ylab = "Mean Difference (Quit - Continued)",
+  las = 1,  # Make y-axis labels horizontal
+  cex.names = 0.9
+)
+
+# Add a reference line at zero 
+abline(h = 0, lty = 2, col = "gray50")
+
+# Add a clearer legend
+legend("topright", 
+       c("Before Weighting", "After Weighting"), 
+       fill = c("#E41A1C", "#377EB8"),
+       border = "gray70",
+       bty = "n", 
+       cex = 0.9)
+```
+
+These results provide evidence for the effectiveness of the Inverse Probability Weighting approach. Examining the mean differences between treatment groups across key covariates; age, smoking intensity, baseline weight, and smoking duration, we observe substantial improvements in covariate balance after applying IPW. For education, and exercise, we also see improvements, though to a slighlty smaller extent. This balancing effect is precisely what we aim to achieve with propensity score methods. The combination of improved covariate balance across all measured confounders and well-behaved weight distribution in our standardized weightings, suggests that our IPW approach has successfully created a pseudo-population where treatment assignment is effectively independent of measured baseline characteristics, allowing for more credible causal effect estimation. 
+
+#### **Marginal Structural Models**
+
+Next, we want to implement Marginal Structural Models (MSMs). The key idea is that once we have estimated and applied IP weights, we can fit a weighted regression model of the outcome on the treatment—without conditioning on the confounders in the final model—thus estimating the marginal effect of treatment.
+
+##### **Background**
+
+A Marginal Structural Model posits a relationship between the counterfactual outcome $Y^a$ and the treatment a at the population level. For a continuous outcome, a simple linear MSM might be:
+
+$$\mathbb{E}[Y^a] = \beta_0 + \beta_1 \, a.$$
+
+Under correct specification and adequate overlap, fitting a weighted regression of $Y$ on $A$ with IP weights recovers consistent estimates of $\beta_1$, the average causal effect of treatment. 
+
+##### **Fitting a Linear MSM**
+
+The marginal structural model is simply a **weighted linear regression** of the outcome on the treatment alone:
+```{r}
+msm_linear <- lm(wt82_71 ~ qsmk, data = weighted_data, weights = weighted_data$sw)
+summary(msm_linear)
+```
+The model output indicates that quitting smoking (qsmk) is associated with an average increase of **3.38 kg** in weight gain compared to not quitting. This result is consistent with our previous estimates.
+
+##### **Robust Standard Errors**
+
+To account for potential heteroscedasticity, we calculate robust standard errors using the sandwich package:
+```{r}
+cov_msm_linear <- vcovHC(msm_linear, type = "HC")  
+coeftest(msm_linear, vcov = cov_msm_linear)
+```
+The robust t-test of the coefficients confirms the findings:
+
+-	The intercept is estimated at approximately 1.78 kg.
+
+-	The coefficient for qsmk is 3.38 kg, with a robust t-value of 6.40 and a p-value of 1.997e-10, indicating strong statistical significance.
+
+These results affirm that, even when accounting for heteroscedasticity, the estimated treatment effect remains robust.
+
+
+## 2.3.4 Standardization Implementation
+
+In the previous section, we implemented Inverse Probability Weighting (IPW). Now, we'll explore standardization as an alternative approach to estimating the causal effect.
+
+#### **Background on Standardization**
+
+Standardization is another method for adjusting for confounding in observational studies. While IPW creates a pseudo-population by reweighting individuals, standardization works by modeling the outcome conditional on treatment and confounders, then using this model to predict outcomes under counterfactual scenarios.
+The basic idea is:
+
+- Fit a model for the outcome as a function of treatment and confounders
+- Use this model to predict what would happen if everyone received treatment
+- Use the same model to predict what would happen if no one received treatment
+- The difference between these predictions is our estimate of the causal effect
+
+Effectively, we are estimating the standardized mean in the uncensored who received treatment level a as:
+
+$$
+\sum_{l} \mathbb{E}[Y \mid A = a, C = 0, L = l] \times \Pr[L = l]
+$$
+Where $Y$ is the outcome (weight change), $A$ is the treatment (smoking cessation), $C$ represents censoring, and $L$ represents the confounders. In our example, we actually had no censoring, but formally we include it here for completeness.
+
+This formula shows that we're taking a weighted average of the stratum-specific mean outcomes among the uncensored treated individuals, with weights equal to the probability of each confounder pattern in the population.
+
+To obtain accurate confidence intervals for our standardization estimate, we employ bootstrapping. Bootstrapping is necessary because the standard errors from the outcome model don't directly translate to the uncertainty in our causal effect estimate. 
+Bootstrapping addresses this by resampling our data with replacement many times (we use 1000 iterations), applying the entire standardization procedure to each bootstrap sample, and then calculating the empirical distribution of the resulting estimates. This approach accounts for uncertainty in both the outcome model's parameter estimates and the population distribution of covariates.
+
+```{r}
+# Standardization implementation 
+perform_standardization <- function(data) {
+  # Expand the dataset (create 3-block dataset)
+  block1 <- data
+  block2 <- data; block2$qsmk <- 0; block2$wt82_71 <- NA
+  block3 <- data; block3$qsmk <- 1; block3$wt82_71 <- NA
+  expanded_data <- rbind(block1, block2, block3)
+  
+  # Fit outcome model
+  outcome_model <- lm(wt82_71 ~ qsmk + sex + race + education + exercise + active +
+                     age + I(age^2) + wt71 + I(wt71^2) + smokeintensity + 
+                     I(smokeintensity^2) + smokeyrs + I(smokeyrs^2) + 
+                     qsmk:smokeintensity, data = expanded_data)
+  
+  # Generate predictions for blocks 2 and 3
+  expanded_data$predicted <- predict(outcome_model, newdata = expanded_data)
+  
+  # Compute standardized means
+  n <- nrow(data)
+  std_mean_untreated <- mean(expanded_data$predicted[(n+1):(2*n)], na.rm = TRUE)
+  std_mean_treated <- mean(expanded_data$predicted[(2*n+1):(3*n)], na.rm = TRUE)
+  
+  # Calculate ATE and extract model info
+  ate_std <- std_mean_treated - std_mean_untreated
+  
+  return(list(
+    outcome_model = outcome_model,
+    std_mean_untreated = std_mean_untreated,
+    std_mean_treated = std_mean_treated,
+    ate_std = ate_std
+  ))
+}
+
+# Run standardization
+std_results <- perform_standardization(data_clean)
+
+# Bootstrap for standardization 
+boot_ate <- numeric(1000)
+for(i in 1:1000) {
+  boot_indices <- sample(1:nrow(data_clean), nrow(data_clean), replace = TRUE)
+  boot_data <- data_clean[boot_indices, ]
+  boot_results <- perform_standardization(boot_data)
+  boot_ate[i] <- boot_results$ate_std
+}
+
+# Get bootstrap CI
+std_ci <- quantile(boot_ate, c(0.025, 0.975))
+
+# Print results
+cat("Standardization Results:\n")
+cat("Standardized mean if everyone untreated:", round(std_results$std_mean_untreated, 2), "kg\n")
+cat("Standardized mean if everyone treated:", round(std_results$std_mean_treated, 2), "kg\n")
+cat("Average treatment effect (ATE):", round(std_results$ate_std, 2), 
+    "kg (95% CI:", round(std_ci[1], 2), "-", round(std_ci[2], 2), ")\n")
+```
+
+The standardization results reveal an average treatement effect of 3.49 kg (2.54, 4,42). This result is of very similar magnitude of out previous results from other methods, and furthermore enforces that the impact of smoking cessation on weight gain after adjusting for relevant confounders is significantly higher than the unadjusted ATE estimated initially. In theory, we expect that standardization and IPW converge to the same causal estimate, the slight difference we observe (3.49 vs 3.38) could be due to slight empirical differences in the data (e.g. violation of positivity). Overall we can say that directly modeling the counterfactual outcomes, and creating a pseudopopulation roughly lead to the same causal effect. 
+
+We gather all results for the final comparison. 
+
+```{r}
+
+# Function to extract coefficient and exact CI from a model
+extract_model_results <- function(model, coef_name = "qsmk", conf_level = 0.95, use_robust_se = FALSE) {
+  if (use_robust_se) {
+    # For models with robust standard errors
+    require(sandwich)
+    require(lmtest)
+    cov_robust <- vcovHC(model, type = "HC")
+    test_result <- coeftest(model, vcov = cov_robust)
+    coef_value <- test_result[coef_name, "Estimate"]
+    se_value <- test_result[coef_name, "Std. Error"]
+    p_value <- test_result[coef_name, "Pr(>|t|)"]
+    
+    # Calculate CI using robust SE
+    t_val <- qt((1 + conf_level) / 2, df = model$df.residual)
+    ci_lower <- coef_value - t_val * se_value
+    ci_upper <- coef_value + t_val * se_value
+    
+  } else {
+    # For regular models, use confint to get exact CIs
+    coef_value <- coef(model)[coef_name]
+    se_value <- sqrt(diag(vcov(model)))[coef_name]
+    p_value <- summary(model)$coefficients[coef_name, "Pr(>|t|)"]
+    
+    # Extract exact confidence intervals
+    ci <- confint(model, parm = coef_name, level = conf_level)
+    ci_lower <- ci[1]
+    ci_upper <- ci[2]
+  }
+  
+  return(list(
+    estimate = coef_value,
+    se = se_value,
+    ci_lower = ci_lower,
+    ci_upper = ci_upper,
+    p_value = p_value
+  ))
+}
+
+# Create function to calculate CI for matched estimate using t-distribution
+calculate_matched_ci <- function(treated_values, control_values, conf_level = 0.95) {
+  n1 <- length(treated_values)
+  n2 <- length(control_values)
+  mean1 <- mean(treated_values)
+  mean2 <- mean(control_values)
+  var1 <- var(treated_values)
+  var2 <- var(control_values)
+  
+  # Calculate estimate and SE
+  estimate <- mean1 - mean2
+  se <- sqrt(var1/n1 + var2/n2)
+  
+  # Calculate degrees of freedom (Welch-Satterthwaite)
+  df <- (var1/n1 + var2/n2)^2 / ((var1/n1)^2/(n1-1) + (var2/n2)^2/(n2-1))
+  
+  # Critical t-value
+  t_crit <- qt((1 + conf_level)/2, df)
+  
+  # Calculate CI
+  ci_lower <- estimate - t_crit * se
+  ci_upper <- estimate + t_crit * se
+  
+  # Calculate p-value
+  t_stat <- estimate / se
+  p_value <- 2 * pt(-abs(t_stat), df)
+  
+  return(list(
+    estimate = estimate,
+    se = se,
+    ci_lower = ci_lower,
+    ci_upper = ci_upper,
+    p_value = p_value
+  ))
+}
+
+# Extract results from all linear models
+results_list <- list(
+  "Naive (Unadjusted)" = extract_model_results(m1),
+  "Adjusted for Physical Activity" = extract_model_results(m2),
+  "Adjusted for Activity and Exercise" = extract_model_results(m3),
+  "Fully Adjusted Regression" = extract_model_results(m4)
+)
+
+# For PS matching, extract using the match.dat dataframe and calculate exact CI
+ps_matching_result <- calculate_matched_ci(
+  match.dat$wt82_71[match.dat$qsmk == 1],
+  match.dat$wt82_71[match.dat$qsmk == 0]
+)
+results_list[["Propensity Score Matching"]] <- ps_matching_result
+
+# For IPW, extract results from the weighted model with robust SEs
+ipw_model <- lm(wt82_71 ~ qsmk, data = weighted_data, weights = weighted_data$sw)
+ipw_robust <- extract_model_results(ipw_model, use_robust_se = TRUE)
+results_list[["Inverse Probability Weighting (IPW)"]] <- ipw_robust
+
+# For Marginal Structural Model
+msm_robust <- extract_model_results(msm_linear, use_robust_se = TRUE)
+results_list[["Marginal Structural Model"]] <- msm_robust
+
+# Add standardization to results list
+std_result <- list(
+  estimate = std_results$ate_std,
+  se = sd(boot_ate),
+  ci_lower = std_ci[1],
+  ci_upper = std_ci[2],
+  p_value = mean(boot_ate <= 0)  # Approximation based on bootstrap
+)
+results_list[["Standardization"]] <- std_result
+
+# Convert list to dataframe for plotting
+methods <- names(results_list)
+estimates <- sapply(results_list, function(x) x$estimate)
+se_values <- sapply(results_list, function(x) x$se)
+ci_lower <- sapply(results_list, function(x) x$ci_lower)
+ci_upper <- sapply(results_list, function(x) x$ci_upper)
+p_values <- sapply(results_list, function(x) x$p_value)
+
+results_df <- data.frame(
+  Method = methods,
+  ATE = estimates,
+  SE = se_values,
+  LowerCI = ci_lower,
+  UpperCI = ci_upper,
+  p_value = p_values,
+  stringsAsFactors = FALSE
+)
+```
+
+
+# 3. Discussion 
+
+[]: Discussion (wrap up what your found and discuss limitations of the data or the approach you followed, and how would you improve the analysis and/or the addressing of that question)
+
+Our analysis aimed to estimate the causal effect of smoking cessation on weight gain using data from the NHEFS, drawing on multiple causal inference techniques outlined by Hernán and Robins. Overall, our findings consistently suggest that quitting smoking is associated with a positive effect on weight gain—ranging from approximately 2.5 kg in unadjusted analyses to about 3.4 kg after adjusting for confounders using regression, propensity score methods, and marginal structural models.
+
+*Final Results Overview* 
+
+```{r}
+# Check if standardization is in the results_list
+names(results_list)
+```
+
+```{r}
+# Calculate percentage difference from naive estimate
+naive_estimate <- results_df$ATE[results_df$Method == "Naive (Unadjusted)"]
+results_df$percent_diff <- (results_df$ATE / naive_estimate - 1) * 100
+
+# Format p-values for display
+results_df$p_formatted <- ifelse(results_df$p_value < 0.001, 
+                               "p < 0.001", 
+                               sprintf("p = %.3f", results_df$p_value))
+
+# Format for display
+results_df$ATE_formatted <- sprintf("%.2f kg", results_df$ATE)
+results_df$CI_formatted <- sprintf("(%.2f, %.2f)", results_df$LowerCI, results_df$UpperCI)
+results_df$diff_formatted <- sprintf("+%.1f%%", results_df$percent_diff)
+
+# Define confounders for each method
+confounder_info <- data.frame(
+  Method = c(
+    "Naive (Unadjusted)",
+    "Adjusted for Physical Activity",
+    "Adjusted for Activity and Exercise",
+    "Fully Adjusted Regression",
+    "Propensity Score Matching",
+    "Inverse Probability Weighting (IPW)",
+    "Marginal Structural Model",
+    "Standardization"
+  ),
+  Confounders = c(
+    "None",
+    "Activity",
+    "Activity, Exercise",
+    "Sex, age, race, education, smoking intensity, smoking years, activity, exercise",
+    "Sex, age, race, education, smoking intensity, smoking years, activity, exercise",
+    "Sex, age, race, education, smoking intensity, smoking years, activity, exercise + quadratic terms",
+    "Sex, age, race, education, smoking intensity, smoking years, activity, exercise + quadratic terms",
+    "Sex, age, race, education, smoking intensity, smoking years, activity, exercise + quadratic terms"
+  ),
+  stringsAsFactors = FALSE
+)
+
+# Match confounder info to results_df
+results_df$Confounders <- confounder_info$Confounders[match(results_df$Method, confounder_info$Method)]
+
+# Sort by effect size
+results_df <- results_df[order(results_df$ATE), ]
+
+# Display the formatted results
+kable(results_df[, c("Method", "ATE_formatted", "CI_formatted", "diff_formatted", "p_formatted", "Confounders")],
+      col.names = c("Method", "Average Treatment Effect", "95% CI", "Difference from Naive", "P-value", 
+                    "Confounders Adjusted For"),
+      caption = "Overall Comparison of Causal Effect Estimates for Smoking Cessation on Weight Gain",
+      row.names = FALSE) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), 
+                full_width = FALSE, 
+                position = "center") %>%
+  row_spec(0, bold = TRUE, background = "#f0f0f0")
+```
+
+*Several key points emerged:*
+
+1.	**Exploratory Insights:**
+Initial exploration revealed that individuals who quit smoking differed in important baseline characteristics (e.g., age, physical activity, and smoking intensity) compared to those who continued smoking. These differences highlighted the need for proper confounder adjustment, as simple comparisons could lead to biased estimates of the treatment effect.
+
+2.	**Regression-Based Analysis:**
+Our stepwise regression models demonstrated that the unadjusted model underestimated the treatment effect. Once confounders—such as age, physical activity, and other smoking-related variables—were included, the estimated effect of quitting on weight gain increased. The fully adjusted model estimated that quitters gain roughly 3.2–3.4 kg more than non-quitters. Although this approach provided clear estimates, its validity hinges on correctly specifying the set of covariates and the functional form of their relationships with both treatment and outcome.
+
+3.	**Propensity Score Methods:**
+Propensity score stratification, matching, and inverse probability weighting (IPW) were employed to better balance the distribution of confounders between treated and control groups. Propensity score matching improved the comparability of individuals by pairing treated subjects with controls having similar estimated probabilities of quitting. Despite some residual imbalance in certain covariates, the matched analysis yielded an Average Treatment Effect (ATE) of about 3.28 kg. The IPW approach, particularly when using stabilized weights, produced a similarly robust estimate with enhanced balance as confirmed through covariate diagnostics. These methods complement the regression models by reducing reliance on model specification and addressing potential biases in the treatment assignment process.
+
+4.	**Marginal Structural Models (MSMs):**
+Implementing MSMs through weighted linear regression allowed us to estimate the marginal causal effect of quitting smoking on weight gain without further conditioning on covariates. The weighted analysis produced a treatment effect consistent with our other methods, reinforcing the robustness of our findings.
+
+5.	**Standardization:**
+Our standardization analysis further confirmed the findings from other methods. By modeling the outcome as a function of treatment and confounders, then predicting outcomes under counterfactual scenarios, we estimated an ATE of 3.46 kg (95% CI: 2.54-4.42). This approach directly models what would happen if everyone in the population quit smoking versus if everyone continued smoking, while accounting for the confounding influence of variables like age, baseline weight, and smoking intensity. The close alignment between standardization results and those from IPW (3.46 kg vs. 3.38 kg) provides additional confidence in our causal effect estimates, as these complementary methods approach confounding adjustment through different mechanisms yet arrive at similar conclusions.
+
+
+### Limitations and Future Directions
+
+While our results are consistent across multiple methods, several limitations must be acknowledged:
+
+**Unmeasured Confounding:**
+
+Our analyses rely on the assumption that all relevant confounders have been measured and correctly included in our models. In reality, unobserved factors—such as psychological variables, dietary habits, or other time-varying behaviors—might still confound the relationship between smoking cessation and weight gain.
+
+**Model Specification:**
+
+The accuracy of both regression-based and propensity score approaches depends on the correct specification of the models. Any misspecification (e.g., omitted interactions or nonlinear relationships) could lead to biased estimates.
+
+**Time-Varying Confounding:**
+
+Our analysis largely uses baseline values for covariates, yet many potential confounders (e.g., physical activity or health status) may change over time. Future analyses could benefit from methods explicitly designed for longitudinal data, such as time-dependent Cox models or dynamic marginal structural models.
+
+**Generalizability:**
+
+The NHEFS data, while comprehensive, represent a specific population at a particular time. The causal effect estimated here may not fully generalize to other populations or current smoking cessation contexts.
+
+### Conclusion
+
+Despite these limitations, our analysis provides compelling evidence that quitting smoking is causally linked to an increase in weight gain. However, it is important to emphasize that the benefits of smoking cessation—ranging from improved respiratory and cardiovascular health to reduced cancer risk—far outweigh the potential drawback of moderate weight gain. Future work could explore incorporating additional time-varying confounders, applying more flexible machine learning techniques for propensity score estimation, and using sensitivity analyses to better understand the impact of unmeasured confounding.
+
+
+# References
+
+Hernán, M. A., & Robins, J. M. (2020). *Causal Inference: What If*.
+
+Robins, J. M., Hernán, M. A., & Brumback, B. (2000). *Marginal Structural Models and Causal Inference in Epidemiology*. Epidemiology, 11(5), 550–560.
+	
